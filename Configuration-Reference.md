@@ -10,9 +10,10 @@ Primary example: `apps/api/.env.example`.
 | ------------------------------------------------- | -------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `NODE_ENV`                                        | `development`                    | Always                                                 | `development`, `test`, or `production`                                                                 |
 | `VERCEL_ENV`                                      | unset                            | Vercel supplies it                                     | `development`, `preview`, or `production`; takes precedence when selecting the production ACARS policy |
+| `VERCEL_BRANCH_URL` / `VERCEL_URL`                | unset                            | Vercel Preview redirect recovery                       | Vercel-supplied bare hostnames; Preview prefers the stable branch URL, then the exact deployment URL   |
 | `PORT`                                            | `3001`                           | Local override only                                    | Positive integer used by the local Node server                                                         |
 | `CORS_ORIGIN`                                     | `http://localhost:3000`          | Fallback cross-origin deployment                       | Comma-separated allowed web origins                                                                    |
-| `APP_ORIGIN`                                      | unset                            | Provider callback browser redirects                    | Public web origin; HTTPS in production                                                                 |
+| `APP_ORIGIN`                                      | unset                            | Production and local real-provider flows               | Canonical public origin only; explicit HTTPS value is mandatory in Production                          |
 | `DATABASE_URL`                                    | unset                            | Every authenticated or persistent workflow             | PostgreSQL connection URL, normally Neon                                                               |
 | `CLERK_SECRET_KEY`                                | unset                            | Real authentication and Clerk member sync              | Server secret; never expose as `NEXT_PUBLIC_*`                                                         |
 | `CLERK_PUBLISHABLE_KEY`                           | unset                            | Deployment integration may provide it                  | Parsed by API configuration; browser Clerk uses `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`                    |
@@ -100,12 +101,44 @@ The repository cannot decide which optional disclosure duties apply to a specifi
 
 ## Clerk configuration
 
-The current frontend requires:
+The global Clerk application administrator must configure the instance once:
 
-- Organizations enabled;
-- organization slugs enabled;
-- a vSAS organization with slug exactly `vsas`; and
-- `VSAS_CLERK_ORG_ID` set to that organization's immutable ID.
+1. Enable Organizations with **membership optional**. Applicants must be able
+   to hold a verified user session before they belong to an organization.
+2. Enable organization slugs.
+3. Disable user-created organizations and automatic first-organization
+   creation. Only global application administrators provision tenants.
+4. Disable Verified Domain automatic invitations/suggestions and Clerk-native
+   membership requests for this deployment. VA Dispatch owns the tenant-level
+   manual approval queue; enabling a second enrollment path would create
+   inconsistent approval state.
+5. Enable Clerk Waitlist mode and email delivery. The waitlist is the
+   application-wide gate for self-service account requests; VA Dispatch still
+   owns the separate tenant-role application after account creation. Do not
+   enable Invite-only (`restricted`) sign-up mode or the paid allowlist; neither
+   is required for this flow.
+6. Add custom roles with keys `pilot` and `dispatcher`, producing
+   `org:pilot` and `org:dispatcher`. Include them with `org:admin` in the
+   Primary Role Set and make `org:pilot` the new-member default.
+7. Create the vSAS organization with slug exactly `vsas` and set
+   `VSAS_CLERK_ORG_ID` to its immutable ID.
+8. In the Clerk Account Portal **Redirects** settings, set the sign-up fallback
+   to the public `https://<web-origin>/vsas/join` URL. Dashboard-approved
+   waitlist emails use the Account Portal sign-up page by default and do not
+   inherit the application's `ClerkProvider` URLs.
+9. Set Production `APP_ORIGIN` to the canonical public web origin so
+   server-created organization invitations return through `/vsas/sign-in`.
+   Preview uses Vercel's trusted `VERCEL_BRANCH_URL`, then `VERCEL_URL`; keep
+   system environment variables enabled and allowlist the stable Preview branch
+   URL before testing direct invitations. Confirm Clerk's redirect/origin
+   settings cover the tested URL, then acceptance-test the Account Portal
+   waitlist flow, tenant-branded invited sign-up, and direct organization
+   invitation separately.
+
+Do not give tenant administrators Clerk Dashboard team access. Their Clerk
+organization role and the VA Dispatch `admin` role are tenant-scoped; global
+instance settings, API keys, tenant provisioning, role definitions, and
+Verified Domain policy remain with the global application administrator.
 
 Clerk organization roles map as follows:
 
@@ -115,11 +148,18 @@ Clerk organization roles map as follows:
 | `dispatcher`                          | `dispatcher`     |
 | `pilot`, `member`, unknown, or absent | `pilot`          |
 
-First login always provisions an audited pilot. The stored local membership is
-the runtime role; admin directory sync or the admin control plane may promote
-it. The sole recovery exception can promote a verified Clerk organization Admin
-when the tenant has no active application Admin. Disabled or invited local
-memberships cannot access the application.
+First tenant access provisions the verified `org:pilot` or `org:dispatcher`
+role. The stored local membership is the runtime authority after provisioning,
+and active role changes from the VA Dispatch admin console are synchronized
+back to Clerk. The sole recovery exception can promote a verified Clerk
+organization Admin when the tenant has no active application Admin. Disabled
+or invited local memberships cannot access the application and are not revived
+by directory synchronization.
+
+Tenant administrators configure the organization name, allowed application
+roles, application open/closed switch, and 7/14/30-day invitation lifetime at
+`/:slug/settings/organization`. They send/revoke invitations, decide
+applications, manage roles, and remove members at `/:slug/admin`.
 
 ## Hoppie configuration
 
@@ -137,6 +177,8 @@ Configure the tenant credential through `/:slug/settings/organization`. The API 
 
 The checked-in `vercel.ts` defines:
 
+- Vercel Git deployments disabled so GitHub Actions owns validation, readiness,
+  and promotion order;
 - `web` service rooted at `apps/web`;
 - `api` service rooted at `apps/api` with `src/index.ts` entrypoint;
 - a private service binding exposed to web as `API_INTERNAL_URL`;
@@ -144,6 +186,18 @@ The checked-in `vercel.ts` defines:
 - all remaining paths routed to web;
 - `/api/v1/internal/cron/acars-poll` every minute; and
 - `/api/v1/internal/cron/privacy-lifecycle` every hour.
+
+GitHub Actions needs the repository secret `VERCEL_TOKEN`, plus the repository
+variables `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, and
+`VERCEL_GITHUB_REPOSITORY_ID`. Application and database secrets remain
+environment-scoped in Vercel. Configure Protection Bypass for Automation in
+Vercel; the workflow reads and masks its current value through the project-scoped
+token instead of duplicating it in GitHub. After CI succeeds, a default-branch
+workflow deploys only internal pull requests and `main` without checking out
+untrusted code while holding the Vercel token. It does not modify the database;
+`/api/ready` confirms connectivity and the tenant/membership schema. Each
+Production request disables custom-domain assignment until readiness passes,
+then the workflow promotes the staged deployment.
 
 A one-minute cron requires an eligible Vercel plan. If the cron is deployed less frequently, outbound messages still send immediately, but inbound Hoppie traffic appears later.
 
@@ -153,7 +207,9 @@ Before promoting a deployment:
 
 1. Load `/health`, confirm the database-configured flag and effective ACARS
    provider, then verify readiness with a synthetic authenticated read.
-2. Sign in through the tenant URL and confirm URL, Clerk organization, and API tenant agree.
+2. Create a synthetic account through the tenant URL, submit an application,
+   approve it in the tenant admin UI, select the organization, and confirm URL,
+   Clerk organization, role, and API tenant agree.
 3. Load `/impressum` and `/privacy`; verify real operator details and all links.
 4. Confirm `NEXT_PUBLIC_SOURCE_URL` points to the corresponding source of the deployed version.
 5. From an admin account, test the Hoppie ground station.
@@ -164,5 +220,7 @@ Before promoting a deployment:
    exposing credentials.
 10. Publish a synthetic dispatch release and verify its weather-unavailable
     fallback as well as the successful provider path where permitted.
-11. Issue a synthetic simulator device token, ingest a sequenced sample, verify
+11. Verify direct pilot/dispatcher invitation, role change, removal, failed-
+    provider retry messaging, and application closed/role-specific policy.
+12. Issue a synthetic simulator device token, ingest a sequenced sample, verify
     dispatcher presence/OOOI, then revoke the token.

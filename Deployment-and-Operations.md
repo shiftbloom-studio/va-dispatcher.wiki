@@ -31,10 +31,21 @@ If Vercel Services is unavailable, deploy `apps/web` and `apps/api` separately a
 
 ### Clerk
 
-- Enable Organizations and organization slugs.
+- Enable Organizations with optional membership and organization slugs.
+- Enable Clerk Waitlist mode and email delivery; host the configured waitlist at
+  `/vsas/waitlist`. Invite-only (`restricted`) sign-up mode and the paid
+  allowlist are not required.
+- Set the Clerk Account Portal sign-up fallback redirect to the public
+  `/vsas/join` URL; Dashboard-approved waitlist emails use the Account Portal by
+  default.
+- Disable user-created organizations, automatic first-organization creation,
+  and Verified Domain enrollment/membership requests.
+- Add `org:pilot` and `org:dispatcher` to the Primary Role Set alongside
+  `org:admin`; use pilot as the new-member default.
 - Create the vSAS organization with slug `vsas`.
 - Store its ID in `VSAS_CLERK_ORG_ID`.
-- Map organization roles deliberately and review access periodically.
+- Keep Clerk Dashboard team access global-only. Review tenant application roles
+  and organization membership periodically through VA Dispatch.
 
 ### Hoppie
 
@@ -57,25 +68,46 @@ If Vercel Services is unavailable, deploy `apps/web` and `apps/api` separately a
 ### Vercel
 
 - Configure both services and all server/public environment values.
+- Let GitHub Actions coordinate deployments; checked-in configuration disables
+  Vercel's independent Git deployment so CI and readiness finish first.
+- The workflow disables custom Production-domain assignment on each deployment
+  request, then promotes the staged build only after readiness passes.
 - Enable Secure Backend Access with OIDC Federation for BotID server verification.
 - Use an eligible plan for Deep Analysis and the one-minute cron.
 - Configure spend notifications for Deep Analysis and other metered features.
 
 ## Deployment sequence
 
-1. Review and merge a green commit on `main`.
-2. Provision or select Neon, Clerk, and Vercel environments.
-3. Configure API, web, legal, source-link, and secret values from [Configuration Reference](https://github.com/shiftbloom-studio/va-dispatcher/wiki/Configuration-Reference).
-4. Create an empty Neon database or branch and run `pnpm db:push` from the exact
-   green release commit. Never target a database containing data to preserve.
-5. Deploy web and API services.
-6. Verify `VSAS_CLERK_ORG_ID`, then let the first authenticated request from
+1. Provision or select Neon, Clerk, and Vercel environments.
+2. Configure API, web, legal, source-link, and secret values from [Configuration Reference](https://github.com/shiftbloom-studio/va-dispatcher/wiki/Configuration-Reference).
+3. Configure the one-time GitHub `VERCEL_TOKEN` secret, Vercel project/team and
+   repository variables, and the `Preview` and `Production` environments
+   described in `docs/maintainer-setup.md`. Configure Protection Bypass for
+   Automation in Vercel; the workflow reads its current value only for
+   readiness while Vercel Authentication remains enabled on Preview deployments.
+4. For a schema change, with explicit operator approval, recreate the intended
+   empty database and run `pnpm db:push` from the exact validated revision. The
+   deployment workflow never changes the database.
+5. Open or update an internal pull request. GitHub runs the database contracts,
+   quality checks, and integrated E2E suite. A separate default-branch workflow
+   then deploys that exact successful commit without executing pull-request code
+   with deployment credentials. Vercel builds the application and exposes a
+   preview only if `/api/ready` confirms the pre-provisioned schema.
+6. Review and merge the green pull request. The deployment workflow repeats for
+   the exact successful `main` commit, verifies the staged deployment, and then
+   promotes it to Production.
+7. Verify `VSAS_CLERK_ORG_ID`, then let the first authenticated request from
    that exact organization create or repair the trusted vSAS mapping.
-7. Sign in through `/vsas` and verify role routing.
-8. Load and review `/impressum` and `/privacy` before public promotion.
-9. As an Admin, configure/test Hoppie and branding; as the assigned pilot and
-   dispatcher, verify any enabled SimBrief, Navigraph, and weather integration.
-10. Verify BotID, both cron routes, headers, logs, and a synthetic end-to-end
+8. Join `/vsas/waitlist`, invite the entry in Clerk, complete the invited
+   Clerk Account Portal sign-up flow, confirm its fallback reaches `/vsas/join`,
+   submit a pilot or dispatcher application, approve it in the tenant Admin
+   console, select the organization, and verify routing. Test the tenant-branded
+   `/vsas/sign-up` route separately with an invitation that redirects into the
+   application.
+9. Load and review `/impressum` and `/privacy` before public promotion.
+10. As an Admin, configure/test Hoppie and branding; as the assigned pilot and
+    dispatcher, verify any enabled SimBrief, Navigraph, and weather integration.
+11. Verify BotID, both cron routes, headers, logs, and a synthetic end-to-end
     workflow.
 
 Example initial tooling flow:
@@ -90,16 +122,19 @@ vercel env pull apps/api/.env.local --yes
 
 Do not apply schema, seed, or deployment changes to a shared environment
 without explicit operator approval and a rollback plan. This project replaces
-its pre-production database rather than evolving an existing catalog.
+its pre-production database rather than evolving an existing catalog. The
+readiness gate detects a missing or incompatible workspace schema but does not
+repair it.
 
 ## Tenant bootstrap
 
 Production returns not found for `/internal/seed/vsas`. The first authenticated
 request from the exact `VSAS_CLERK_ORG_ID` creates or repairs the `vsas` tenant
-mapping. A new local membership is first provisioned and audited as a pilot. A
-verified Clerk organization Admin may use the serialized recovery path only
-while the tenant has no active application Admin; later changes use the Admin
-control plane. No other Clerk organization receives that bootstrap behavior.
+mapping. A new local membership is provisioned and audited as a pilot or
+dispatcher according to its verified Clerk role. A verified Clerk organization
+Admin may use the serialized recovery path only while the tenant has no active
+application Admin; later changes use the Admin control plane. No other Clerk
+organization receives that bootstrap behavior.
 
 The seed route remains a non-production convenience for disposable local
 environments, using either the development auth bypass or cron bearer.
@@ -119,6 +154,12 @@ environments, using either the development auth bypass or cron bearer.
 ```
 
 This is a liveness/configuration endpoint. `database: true` means `DATABASE_URL` is configured; it does not execute a database query. Use a synthetic authenticated read when verifying database readiness.
+
+`GET /ready` performs zero-row projections across the tenant and membership
+tables. It verifies database connectivity and the columns required for tenant
+bootstrap and authorization without reading or returning user records. GitHub
+Actions requires `database: true` and `schema: true` from this endpoint before
+it marks a preview or Production deployment ready.
 
 ## ACARS cron operations
 
@@ -171,6 +212,11 @@ analytics as full application monitoring.
 - Wrong active organization shows mismatch without tenant data.
 - Pilot, dispatcher, and admin land in the expected surface.
 - Disabled membership is denied.
+- Signed-in users without an organization can see only their tenant
+  application state, not operational data.
+- Pilot and dispatcher applications require an explicit tenant-admin decision.
+- Removing a member disables local access even if Clerk removal is temporarily
+  unavailable; a retry completes provider synchronization.
 
 ### Security and privacy
 
@@ -197,6 +243,8 @@ analytics as full application monitoring.
 - Dispatch sends a harmless synthetic telex and receives a harmless response.
 - An admin can inspect redacted audit history and the configured privacy
   workflow without executing destructive external work.
+- An admin can invite a pilot/dispatcher, approve or reject a synthetic
+  application, change an active role, and safely remove the synthetic member.
 
 ## Rollback and recovery
 

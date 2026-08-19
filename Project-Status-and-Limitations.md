@@ -1,27 +1,27 @@
 # Project Status and Limitations
 
 This page records the implemented boundary reviewed against the integrated
-application on 12 August 2026. Re-verify it whenever behavior changes.
+application on 18 August 2026. Re-verify it whenever behavior changes.
 
 ## Implemented
 
-| Area                | Current implementation                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Tenant shell        | Path-based tenant routing, vSAS branding, unknown-slug rejection                                                   |
-| Authentication      | Clerk sign-in/sign-up/session tasks, organization agreement, production-hard-off test fixtures                     |
-| Roles               | Pilot, dispatcher, and admin authorization at API and UI boundaries                                                |
-| Schedule demand     | Normalized UTC availability, server validation, pending-request edit with version checks                           |
-| Request fulfillment | Review, rejection, partial/final fulfillment, idempotent batches, explicit linked-flight cancellation policy       |
-| Flights             | Tenant-safe assignment, time/availability checks, optimistic concurrency, immutable declined re-offers             |
-| Dispatch planning   | Revisioned releases with route, weather, fuel, payload, remarks, and dispatcher attribution                        |
-| SimBrief/Navigraph  | Dispatcher preparation, pilot-owned generation, callback recovery, OFP visibility, account linking                 |
-| Operations          | Trusted board window, overdue/active handling, live pilot presence, active pilot dashboard group                   |
-| MSFS telemetry      | Revocable pilot devices, current/track data, live phase, automatic and manual OOOI provenance                      |
-| ACARS               | Dispatcher-only Hoppie send/poll, stored conversations, bounded inbound deduplication, explicit uncertain outcomes |
-| Administration      | Member role/status controls, Clerk sync, safe work reassignment, audit viewer and bounded export                   |
-| Privacy lifecycle   | Approved retention policies, dry runs, resumable execution, subject workflows, holds, provider tasks               |
-| Schema workflow     | Canonical Drizzle schema, fresh-database push, and real PostgreSQL contract checks                                 |
-| Verification        | Unit/component contracts, real PostgreSQL contracts, fast browser workflows, two integrated app journeys           |
+| Area                | Current implementation                                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Tenant shell        | Path-based tenant routing, vSAS branding, unknown-slug rejection                                                      |
+| Authentication      | Clerk sign-in/waitlist/invited signup/tasks, tenant membership application, organization agreement, hard-off fixtures |
+| Roles               | Pilot, dispatcher, and admin authorization at API and UI boundaries                                                   |
+| Schedule demand     | Normalized UTC availability, server validation, pending-request edit with version checks                              |
+| Request fulfillment | Review, rejection, partial/final fulfillment, idempotent batches, explicit linked-flight cancellation policy          |
+| Flights             | Tenant-safe assignment, time/availability checks, optimistic concurrency, immutable declined re-offers                |
+| Dispatch planning   | Revisioned releases with route, weather, fuel, payload, remarks, and dispatcher attribution                           |
+| SimBrief/Navigraph  | Dispatcher preparation, pilot-owned generation, callback recovery, OFP visibility, account linking                    |
+| Operations          | Trusted board window, overdue/active handling, live pilot presence, active pilot dashboard group                      |
+| MSFS telemetry      | Revocable pilot devices, current/track data, live phase, automatic and manual OOOI provenance                         |
+| ACARS               | Dispatcher-only Hoppie send/poll, stored conversations, bounded inbound deduplication, explicit uncertain outcomes    |
+| Administration      | Native invitations, application decisions, role/Clerk sync, removal, member-access policy, safe reassignment, audit   |
+| Privacy lifecycle   | Approved retention policies, dry runs, resumable execution, subject workflows, holds, provider tasks                  |
+| Schema workflow     | Canonical Drizzle schema, fresh-database push, and real PostgreSQL contract checks                                    |
+| Verification        | Unit/component contracts, real PostgreSQL contracts, fast browser workflows, two integrated app journeys              |
 
 ## Operational boundaries
 
@@ -81,12 +81,14 @@ application on 12 August 2026. Re-verify it whenever behavior changes.
 Before calling a deployment fully ready:
 
 1. Create an empty database and apply the exact release schema with `db:push`.
-2. Verify Clerk organization roles, legal configuration, BotID, and tenant
+2. Confirm `/api/ready` passed for the exact deployment commit.
+3. Verify Clerk organization roles, legal configuration, BotID, and tenant
    encryption keys.
-3. Complete manual pilot and dispatcher journeys against the deployed UI.
-4. Verify Hoppie, SimBrief, Navigraph, and the MSFS client only with operator-
+4. Complete deployed waitlist/invited-signup/application approval, direct
+   invitation, removal, pilot, and dispatcher journeys.
+5. Verify Hoppie, SimBrief, Navigraph, and the MSFS client only with operator-
    supplied credentials appropriate to that environment.
-5. Record any provider or legal prerequisite as external; do not replace it
+6. Record any provider or legal prerequisite as external; do not replace it
    with test-only configuration or a hidden fallback.
 
 ## Documentation rule
